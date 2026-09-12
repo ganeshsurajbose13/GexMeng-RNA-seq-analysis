@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>RNA-Seq Pipeline</title>
+</head>
+<body>
+
+<h2>RNA-Seq Pipeline</h2>
+
+<form action="/upload" method="post" enctype="multipart/form-data">
+
+    Project ID:
+    <input type="text" name="project_id" required><br><br>
+
+    Sequencing Mode:
+    <select name="sequencing_mode" id="seq_mode" onchange="toggleR2()">
+        <option value="SINGLE_END">Single End</option>
+        <option value="PAIRED_END">Paired End</option>
+    </select>
+
+    <hr>
+
+    <div id="samples"></div>
+
+    <button type="button" onclick="addSample()">Add Sample</button>
+    <br><br>
+
+    <button type="submit">Run Pipeline</button>
+
+</form>
+
+<script>
+
+let count = 0;
+
+function addSample() {
+
+    count++;
+
+    let html = `
+    <div class="sample-block">
+        <h3>Sample ${count}</h3>
+
+        ID:
+        <input name="sample_id_${count}" required><br>
+
+        FASTQ R1:
+        <input type="file" name="fastq_r1_${count}" required><br>
+
+        <div class="r2">
+            FASTQ R2:
+            <input type="file" name="fastq_r2_${count}"><br>
+        </div>
+
+        Condition:
+        <select name="condition_${count}">
+            <option value="control">Control</option>
+            <option value="treatment">Treatment</option>
+        </select><br>
+
+        <button type="button" onclick="this.parentElement.remove();">Remove</button>
+
+        <hr>
+    </div>
+    `;
+
+    document.getElementById("samples").insertAdjacentHTML("beforeend", html);
+
+    toggleR2();
+}
+
+function toggleR2() {
+
+    let mode = document.getElementById("seq_mode").value;
+    let r2_blocks = document.querySelectorAll(".r2");
+
+    r2_blocks.forEach(div => {
+        div.style.display = (mode === "PAIRED_END") ? "block" : "none";
+    });
+}
+
+addSample();
+
+</script>
+
+</body>
+</html>

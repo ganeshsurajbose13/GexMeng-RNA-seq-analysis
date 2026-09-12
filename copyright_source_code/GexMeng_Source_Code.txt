@@ -1,0 +1,2158 @@
+GexMeng – Copyright Source Code
+================================
+
+Project: GexMeng
+Author: Ganesh Suraj Bose
+
+SOURCE CODE FILES
+=================
+
+
+============================================================
+FILE: backend/__init__.py
+============================================================
+
+
+
+
+============================================================
+FILE: backend/main.py
+============================================================
+
+from fastapi import (
+    FastAPI,
+    Request,
+    Form
+)
+
+from fastapi.templating import Jinja2Templates
+
+from fastapi.responses import HTMLResponse
+
+from fastapi.staticfiles import StaticFiles
+
+import os
+import sys
+import shutil
+import pandas as pd
+
+
+BASE_DIR = os.path.abspath(
+    os.path.join(
+        os.path.dirname(__file__),
+        ".."
+    )
+)
+
+sys.path.append(BASE_DIR)
+
+
+from pipeline.rna_seq.qc.fastqc_runner import run_fastqc
+
+from pipeline.rna_seq.ai.qc_interpreter import (
+    interpret_fastq as gexmeng_fastq
+)
+
+from pipeline.rna_seq.ai.report_interpreter import (
+    interpret_deseq as gexmeng_deseq
+)
+
+from pipeline.rna_seq.trimming.fastp_runner import run_fastp
+
+from pipeline.rna_seq.alignment.star_runner import run_star
+
+from pipeline.rna_seq.quantification.count_runner import run_featurecounts
+
+from pipeline.rna_seq.differential.deseq_runner import run_deseq2
+
+from pipeline.rna_seq.visualization.heatmap import generate_heatmap
+
+
+app = FastAPI()
+
+
+app.mount(
+    "/storage",
+    StaticFiles(
+        directory=os.path.join(BASE_DIR, "storage")
+    ),
+    name="storage"
+)
+
+
+templates = Jinja2Templates(
+    directory=os.path.join(
+        BASE_DIR,
+        "templates"
+    )
+)
+
+
+BASE_STORAGE = os.path.join(
+    BASE_DIR,
+    "storage/projects"
+)
+
+os.makedirs(
+    BASE_STORAGE,
+    exist_ok=True
+)
+
+
+@app.get("/", response_class=HTMLResponse)
+async def home(request: Request):
+
+    return templates.TemplateResponse(
+        request=request,
+        name="index.html",
+        context={}
+    )
+
+
+@app.post("/upload")
+async def upload(request: Request):
+
+    form = await request.form()
+
+    project_id = form.get("project_id")
+
+    sequencing_mode = form.get("sequencing_mode")
+
+    project_dir = os.path.join(
+        BASE_STORAGE,
+        project_id
+    )
+
+    samples_dir = os.path.join(
+        project_dir,
+        "samples"
+    )
+
+    os.makedirs(
+        samples_dir,
+        exist_ok=True
+    )
+
+    metadata_rows = []
+
+    first_sample = None
+
+    for i in range(1, 1000):
+
+        sample_id = form.get(
+            f"sample_id_{i}"
+        )
+
+        if not sample_id:
+            continue
+
+        sample_id = sample_id.lower()
+
+        if first_sample is None:
+            first_sample = sample_id
+
+        condition = form.get(
+            f"condition_{i}"
+        )
+
+        r1 = form.get(
+            f"fastq_r1_{i}"
+        )
+
+        r2 = form.get(
+            f"fastq_r2_{i}"
+        )
+
+        sample_dir = os.path.join(
+            samples_dir,
+            sample_id
+        )
+
+        raw_dir = os.path.join(
+            sample_dir,
+            "raw"
+        )
+
+        qc_dir = os.path.join(
+            sample_dir,
+            "qc"
+        )
+
+        os.makedirs(
+            raw_dir,
+            exist_ok=True
+        )
+
+        os.makedirs(
+            qc_dir,
+            exist_ok=True
+        )
+
+        r1_path = os.path.join(
+            raw_dir,
+            r1.filename
+        )
+
+        with open(r1_path, "wb") as f:
+
+            shutil.copyfileobj(
+                r1.file,
+                f
+            )
+
+        fastq_files = [r1_path]
+
+        r2_name = "NA"
+
+        if sequencing_mode == "PAIRED_END" and r2:
+
+            r2_path = os.path.join(
+                raw_dir,
+                r2.filename
+            )
+
+            with open(r2_path, "wb") as f:
+
+                shutil.copyfileobj(
+                    r2.file,
+                    f
+                )
+
+            fastq_files.append(
+                r2_path
+            )
+
+            r2_name = r2.filename
+
+        print(
+            f"\nRunning FastQC for {sample_id}"
+        )
+
+        run_fastqc(
+            fastq_files,
+            qc_dir
+        )
+
+        metadata_rows.append({
+
+            "sample_id": sample_id,
+
+            "condition": condition,
+
+            "fastq_r1": r1.filename,
+
+            "fastq_r2": r2_name,
+
+            "sequencing_mode": sequencing_mode
+        })
+
+    metadata_file = os.path.join(
+        project_dir,
+        "metadata.csv"
+    )
+
+    pd.DataFrame(
+        metadata_rows
+    ).to_csv(
+        metadata_file,
+        index=False
+    )
+
+    sample_dir = os.path.join(
+        samples_dir,
+        first_sample
+    )
+
+    raw_dir = os.path.join(
+        sample_dir,
+        "raw"
+    )
+
+    fastq = os.path.join(
+        raw_dir,
+        os.listdir(raw_dir)[0]
+    )
+
+    gexmeng = gexmeng_fastq(
+        fastq
+    )
+
+    return templates.TemplateResponse(
+        request=request,
+        name="qc_report.html",
+        context={
+
+            "project_id": project_id,
+
+            "sample_id": first_sample,
+
+            "fastq_file": os.path.basename(
+                fastq
+            ),
+
+            "gexmeng_status": gexmeng["status"],
+
+            "gexmeng_message": gexmeng["message"],
+
+            "gexmeng_recommendation": gexmeng["recommendation"]
+        }
+    )
+
+
+@app.post("/run_trimming")
+async def run_trimming(
+    request: Request,
+    project_id: str = Form(...),
+    adapter_r1: str = Form(None),
+    adapter_r2: str = Form(None)
+):
+
+    project_dir = os.path.join(
+        BASE_STORAGE,
+        project_id
+    )
+
+    samples_dir = os.path.join(
+        project_dir,
+        "samples"
+    )
+
+    trimmed_samples = []
+
+    for sample_id in sorted(os.listdir(samples_dir)):
+
+        sample_dir = os.path.join(
+            samples_dir,
+            sample_id
+        )
+
+        raw_dir = os.path.join(
+            sample_dir,
+            "raw"
+        )
+
+        trim_dir = os.path.join(
+            sample_dir,
+            "trimming"
+        )
+
+        os.makedirs(
+            trim_dir,
+            exist_ok=True
+        )
+
+        files = sorted([
+            f for f in os.listdir(raw_dir)
+            if f.endswith(".fastq.gz")
+        ])
+
+        if len(files) == 0:
+            continue
+
+        r1 = os.path.join(
+            raw_dir,
+            files[0]
+        )
+
+        r2 = None
+
+        if len(files) > 1:
+
+            r2 = os.path.join(
+                raw_dir,
+                files[1]
+            )
+
+        mode = (
+            "PAIRED_END"
+            if r2 else
+            "SINGLE_END"
+        )
+
+        print(
+            f"\nRunning fastp for {sample_id}"
+        )
+
+        result = run_fastp(
+            r1,
+            r2,
+            trim_dir,
+            sample_id,
+            mode,
+            adapter_r1,
+            adapter_r2
+        )
+
+        trimmed_samples.append({
+
+            "sample": sample_id,
+
+            "mode": mode,
+
+            "r1": result["r1"],
+
+            "r2": result["r2"]
+        })
+
+    return templates.TemplateResponse(
+        request=request,
+        name="trimming_done.html",
+        context={
+
+            "project_id": project_id,
+
+            "trimmed_samples": trimmed_samples,
+
+            "alignment_ready": True
+        }
+    )
+
+
+@app.post("/run_alignment")
+async def run_alignment(
+
+    request: Request,
+
+    project_id: str = Form(...)
+):
+
+    project_dir = os.path.join(
+        BASE_STORAGE,
+        project_id
+    )
+
+    samples_dir = os.path.join(
+        project_dir,
+        "samples"
+    )
+
+    for s in sorted(
+        os.listdir(samples_dir)
+    ):
+
+        sample_dir = os.path.join(
+            samples_dir,
+            s
+        )
+
+        trim_dir = os.path.join(
+            sample_dir,
+            "trimming"
+        )
+
+        raw_dir = os.path.join(
+            sample_dir,
+            "raw"
+        )
+
+        align_dir = os.path.join(
+            sample_dir,
+            "alignment"
+        )
+
+        os.makedirs(
+            align_dir,
+            exist_ok=True
+        )
+
+        r1 = None
+        r2 = None
+
+        if os.path.exists(trim_dir):
+
+            trim_fastq = sorted([
+
+                f for f in os.listdir(trim_dir)
+
+                if f.endswith(".fastq.gz")
+            ])
+
+            if len(trim_fastq) >= 1:
+
+                r1 = os.path.join(
+                    trim_dir,
+                    trim_fastq[0]
+                )
+
+            if len(trim_fastq) >= 2:
+
+                r2 = os.path.join(
+                    trim_dir,
+                    trim_fastq[1]
+                )
+
+        else:
+
+            raw_fastq = sorted([
+
+                f for f in os.listdir(raw_dir)
+
+                if f.endswith(".fastq.gz")
+            ])
+
+            if len(raw_fastq) >= 1:
+
+                r1 = os.path.join(
+                    raw_dir,
+                    raw_fastq[0]
+                )
+
+            if len(raw_fastq) >= 2:
+
+                r2 = os.path.join(
+                    raw_dir,
+                    raw_fastq[1]
+                )
+
+        print(
+            f"\nRunning STAR for sample: {s}"
+        )
+
+        run_star(
+            sample_dir,
+            r1,
+            r2,
+            align_dir,
+            paired=(r2 is not None)
+        )
+
+    return templates.TemplateResponse(
+        request=request,
+        name="alignment_done.html",
+        context={
+            "project_id": project_id
+        }
+    )
+
+
+@app.post("/run_counts")
+async def run_counts(
+
+    request: Request,
+
+    project_id: str = Form(...)
+):
+
+    project_dir = os.path.join(
+        BASE_STORAGE,
+        project_id
+    )
+
+    samples_dir = os.path.join(
+        project_dir,
+        "samples"
+    )
+
+    merged_counts_dir = os.path.join(
+        project_dir,
+        "merged_counts"
+    )
+
+    os.makedirs(
+        merged_counts_dir,
+        exist_ok=True
+    )
+
+    bam_files = []
+
+    sample_names = []
+
+    for s in sorted(
+        os.listdir(samples_dir)
+    ):
+
+        bam = os.path.join(
+            samples_dir,
+            s,
+            "alignment",
+            "Aligned.sortedByCoord.out.bam"
+        )
+
+        if os.path.exists(bam):
+
+            bam_files.append(
+                bam
+            )
+
+            sample_names.append(
+                s
+            )
+
+    if len(bam_files) == 0:
+
+        return HTMLResponse(
+            content="No BAM files found",
+            status_code=400
+        )
+
+    merged_count_file = os.path.join(
+        merged_counts_dir,
+        "all_samples_counts.txt"
+    )
+
+    print("\nRunning featureCounts...")
+
+    run_featurecounts(
+        bam_files,
+        sample_names,
+        merged_count_file
+    )
+
+    differential_dir = os.path.join(
+        project_dir,
+        "differential"
+    )
+
+    os.makedirs(
+        differential_dir,
+        exist_ok=True
+    )
+
+    metadata_file = os.path.join(
+        project_dir,
+        "metadata.csv"
+    )
+
+    print("\nRunning DESeq2...")
+
+    deseq_out, norm_out = run_deseq2(
+        merged_count_file,
+        metadata_file,
+        differential_dir
+    )
+
+    heatmap_file = os.path.join(
+        differential_dir,
+        "heatmap.png"
+    )
+
+    print("\nGenerating heatmap...")
+
+    generate_heatmap(
+        norm_out,
+        heatmap_file
+    )
+
+    print("\nGenerating GEXMENG interpretation...")
+
+    interpretation = gexmeng_deseq(
+        deseq_out
+    )
+
+    heatmap_web_path = (
+        f"/storage/projects/"
+        f"{project_id}/"
+        f"differential/heatmap.png"
+    )
+
+    deseq_web_path = (
+        f"/storage/projects/"
+        f"{project_id}/"
+        f"differential/deseq_results.csv"
+    )
+
+    normalized_web_path = (
+        f"/storage/projects/"
+        f"{project_id}/"
+        f"differential/normalized_counts.csv"
+    )
+
+    volcano_web_path = (
+        f"/storage/projects/"
+        f"{project_id}/"
+        f"differential/volcano.png"
+    )
+
+    pca_web_path = (
+        f"/storage/projects/"
+        f"{project_id}/"
+        f"differential/pca.png"
+    )
+
+    return templates.TemplateResponse(
+        request=request,
+        name="counts_done.html",
+        context={
+
+            "project_id": project_id,
+
+            "count_file": deseq_web_path,
+
+            "normalized_file": normalized_web_path,
+
+            "heatmap": heatmap_web_path,
+
+            "volcano": volcano_web_path,
+
+            "pca": pca_web_path,
+
+            "interpretation": interpretation
+        }
+    )
+
+
+
+============================================================
+FILE: pipeline/__init__.py
+============================================================
+
+
+
+
+============================================================
+FILE: pipeline/rna_seq/ai/__init__.py
+============================================================
+
+
+
+
+============================================================
+FILE: pipeline/rna_seq/ai/qc_interpreter.py
+============================================================
+
+import os
+
+
+def interpret_fastq(fastq_file):
+
+    file_size = os.path.getsize(fastq_file) / (1024 * 1024)
+
+    if file_size < 1:
+
+        return {
+            "status": "WARNING",
+            "recommendation": "Check sequencing depth",
+            "message": "FASTQ file is very small"
+        }
+
+    return {
+        "status": "GOOD",
+        "recommendation": "Proceed to trimming",
+        "message": "FASTQ file uploaded successfully"
+    }
+
+
+def interpret_fastqc_summary(fastqc_data: dict):
+
+    per_base_quality = fastqc_data.get(
+        "per_base_quality",
+        30
+    )
+
+    adapter_content = fastqc_data.get(
+        "adapter_content",
+        0
+    )
+
+    if per_base_quality < 25:
+
+        return {
+            "status": "POOR",
+            "recommendation": "TRIMMING_REQUIRED",
+            "message": "Low base quality detected"
+        }
+
+    if adapter_content > 10:
+
+        return {
+            "status": "ADAPTER_CONTAMINATION",
+            "recommendation": "TRIM_ADAPTERS",
+            "message": "Adapter contamination detected"
+        }
+
+    return {
+        "status": "GOOD",
+        "recommendation": "PROCEED",
+        "message": "QC passed"
+    }
+
+
+
+============================================================
+FILE: pipeline/rna_seq/ai/report_interpreter.py
+============================================================
+
+import pandas as pd
+import numpy as np
+
+
+def interpret_deseq(deseq_file):
+
+    try:
+
+        print("\nGenerating biological interpretation...")
+
+        df = pd.read_csv(deseq_file)
+
+        # =====================================
+        # CLEAN DATA
+        # =====================================
+
+        df = df.replace(
+            [np.inf, -np.inf],
+            np.nan
+        )
+
+        df = df.dropna(
+            subset=[
+                "log2FoldChange",
+                "padj"
+            ]
+        )
+
+        # =====================================
+        # CREATE GENE LABEL COLUMN
+        # =====================================
+
+        def get_gene_name(row):
+
+            # gene_symbol
+            if "gene_symbol" in df.columns:
+
+                val = row["gene_symbol"]
+
+                if pd.notna(val):
+
+                    val = str(val).strip()
+
+                    if val != "" and val.lower() != "nan":
+
+                        return val
+
+            # Geneid
+            if "Geneid" in df.columns:
+
+                val = row["Geneid"]
+
+                if pd.notna(val):
+
+                    val = str(val).strip()
+
+                    if val != "" and val.lower() != "nan":
+
+                        return val
+
+            # gene_id
+            if "gene_id" in df.columns:
+
+                val = row["gene_id"]
+
+                if pd.notna(val):
+
+                    val = str(val).strip()
+
+                    if val != "" and val.lower() != "nan":
+
+                        return val
+
+            return "Unknown_Gene"
+
+        df["display_gene"] = df.apply(
+            get_gene_name,
+            axis=1
+        )
+
+        # =====================================
+        # BASIC COUNTS
+        # =====================================
+
+        total_genes = len(df)
+
+        significant = df[
+            df["padj"] < 0.05
+        ]
+
+        upregulated = significant[
+            significant["log2FoldChange"] > 1
+        ]
+
+        downregulated = significant[
+            significant["log2FoldChange"] < -1
+        ]
+
+        # =====================================
+        # TOP UPREGULATED
+        # =====================================
+
+        top_up = upregulated.sort_values(
+            by="log2FoldChange",
+            ascending=False
+        ).head(10)
+
+        top_up_text = []
+
+        for _, row in top_up.iterrows():
+
+            gene = row["display_gene"]
+
+            fc = round(
+                row["log2FoldChange"],
+                3
+            )
+
+            padj = row["padj"]
+
+            top_up_text.append(
+                f"{gene} "
+                f"(log2FC={fc}, "
+                f"padj={padj:.3e})"
+            )
+
+        # =====================================
+        # TOP DOWNREGULATED
+        # =====================================
+
+        top_down = downregulated.sort_values(
+            by="log2FoldChange",
+            ascending=True
+        ).head(10)
+
+        top_down_text = []
+
+        for _, row in top_down.iterrows():
+
+            gene = row["display_gene"]
+
+            fc = round(
+                row["log2FoldChange"],
+                3
+            )
+
+            padj = row["padj"]
+
+            top_down_text.append(
+                f"{gene} "
+                f"(log2FC={fc}, "
+                f"padj={padj:.3e})"
+            )
+
+        # =====================================
+        # FINAL REPORT
+        # =====================================
+
+        summary = f"""
+
+RNA-seq Differential Expression Summary
+
+==================================================
+
+Total genes analyzed:
+{total_genes}
+
+Significantly differentially expressed genes (padj < 0.05):
+{len(significant)}
+
+Upregulated genes:
+{len(upregulated)}
+
+Downregulated genes:
+{len(downregulated)}
+
+==================================================
+
+Top 10 Upregulated Genes
+
+{chr(10).join(top_up_text)}
+
+==================================================
+
+Top 10 Downregulated Genes
+
+{chr(10).join(top_down_text)}
+
+==================================================
+
+"""
+
+        return summary
+
+    except Exception as e:
+
+        return (
+            "Interpretation failed:\n"
+            f"{str(e)}"
+        )
+
+
+
+============================================================
+FILE: pipeline/rna_seq/alignment/__init__.py
+============================================================
+
+
+
+
+============================================================
+FILE: pipeline/rna_seq/alignment/star_runner.py
+============================================================
+
+import subprocess
+import os
+import shutil
+
+
+BASE_DIR = os.path.abspath(
+    os.path.join(
+        os.path.dirname(__file__),
+        "../../../"
+    )
+)
+
+STAR_INDEX = os.path.join(
+    BASE_DIR,
+    "references",
+    "star_index"
+)
+
+
+def run_star(sample_dir, r1, r2, output_dir, paired=True):
+
+    if not os.path.exists(STAR_INDEX):
+        raise FileNotFoundError(
+            f"STAR index not found: {STAR_INDEX}"
+        )
+
+    if not os.path.exists(r1):
+        raise FileNotFoundError(
+            f"R1 file missing: {r1}"
+        )
+
+    if paired:
+        if r2 is None or not os.path.exists(r2):
+            raise FileNotFoundError(
+                f"R2 file missing: {r2}"
+            )
+
+    os.makedirs(output_dir, exist_ok=True)
+
+    tmp_dir = os.path.join(
+        output_dir,
+        "_STARtmp"
+    )
+
+    cmd = [
+        "STAR",
+        "--runThreadN", "4",
+        "--genomeDir", STAR_INDEX,
+        "--outFileNamePrefix", f"{output_dir}/",
+        "--outSAMtype", "BAM", "SortedByCoordinate",
+        "--limitBAMsortRAM", "6000000000",
+        "--outTmpDir", tmp_dir
+    ]
+
+    if paired:
+
+        cmd.extend([
+            "--readFilesIn",
+            r1,
+            r2
+        ])
+
+    else:
+
+        cmd.extend([
+            "--readFilesIn",
+            r1
+        ])
+
+    if r1.endswith(".gz"):
+
+        cmd.extend([
+            "--readFilesCommand",
+            "zcat"
+        ])
+
+    print("\n========== STAR ==========")
+    print(" ".join(cmd))
+    print("==========================\n")
+
+    subprocess.run(
+        cmd,
+        check=True
+    )
+
+    bam = os.path.join(
+        output_dir,
+        "Aligned.sortedByCoord.out.bam"
+    )
+
+    if not os.path.exists(bam):
+
+        raise RuntimeError(
+            "STAR BAM not generated"
+        )
+
+    if os.path.exists(tmp_dir):
+
+        shutil.rmtree(
+            tmp_dir,
+            ignore_errors=True
+        )
+
+    print(f"STAR complete: {bam}")
+
+    return bam
+
+
+
+============================================================
+FILE: pipeline/rna_seq/differential/deseq_runner.py
+============================================================
+
+import os
+import subprocess
+
+
+BASE_DIR = os.path.abspath(
+    os.path.join(
+        os.path.dirname(__file__),
+        "../../../"
+    )
+)
+
+
+def run_deseq2(
+
+    count_matrix,
+    metadata_file,
+    output_dir
+):
+
+    os.makedirs(
+        output_dir,
+        exist_ok=True
+    )
+
+    deseq_out = os.path.join(
+        output_dir,
+        "deseq_results.csv"
+    )
+
+    norm_out = os.path.join(
+        output_dir,
+        "normalized_counts.csv"
+    )
+
+    script_path = os.path.join(
+        BASE_DIR,
+        "scripts",
+        "deseq2.R"
+    )
+
+    cmd = [
+
+        "Rscript",
+
+        script_path,
+
+        count_matrix,
+
+        metadata_file,
+
+        deseq_out,
+
+        norm_out
+    ]
+
+    print("\n========== DESEQ2 ==========")
+    print(" ".join(cmd))
+    print("============================\n")
+
+    result = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True
+    )
+
+    print(result.stdout)
+
+    if result.stderr:
+        print(result.stderr)
+
+    if result.returncode != 0:
+
+        raise RuntimeError(
+            "DESeq2 failed"
+        )
+
+    return deseq_out, norm_out
+
+
+
+============================================================
+FILE: pipeline/rna_seq/differential/__init__.py
+============================================================
+
+
+
+
+============================================================
+FILE: pipeline/rna_seq/__init__.py
+============================================================
+
+
+
+
+============================================================
+FILE: pipeline/rna_seq/qc/fastqc_runner.py
+============================================================
+
+import os
+import subprocess
+
+def run_fastqc(fastq_files, output_dir):
+
+    os.makedirs(output_dir, exist_ok=True)
+
+    cmd = [
+        "fastqc",
+        "-o", output_dir
+    ] + fastq_files
+
+    print("Running:", " ".join(cmd))
+
+    subprocess.run(cmd, check=True)
+
+
+
+============================================================
+FILE: pipeline/rna_seq/qc/__init__.py
+============================================================
+
+
+
+
+============================================================
+FILE: pipeline/rna_seq/quantification/count_runner.py
+============================================================
+
+import subprocess
+import os
+
+GTF = "/home/ilab/gexmeng_rna/references/gencode.v45.annotation.gtf"
+
+
+def run_featurecounts(
+    bam_files,
+    sample_names,
+    output_file,
+    sequencing_mode="AUTO"
+):
+
+    if not os.path.exists(GTF):
+        raise FileNotFoundError(
+            f"GTF not found: {GTF}"
+        )
+
+    for bam in bam_files:
+
+        if not os.path.exists(bam):
+
+            raise FileNotFoundError(
+                f"BAM not found: {bam}"
+            )
+
+    cmd = [
+        "featureCounts",
+        "-T", "4",
+        "-a", GTF,
+        "-o", output_file,
+        "-g", "gene_id",
+        "-t", "exon"
+    ]
+
+    # paired-end mode
+    if sequencing_mode == "PAIRED_END":
+
+        cmd.extend([
+            "-p",
+            "--countReadPairs"
+        ])
+
+    cmd.extend(bam_files)
+
+    print("\nRunning featureCounts...")
+    print(" ".join(cmd))
+
+    subprocess.run(
+        cmd,
+        check=True
+    )
+
+    print(f"\nCounts saved: {output_file}")
+
+
+
+============================================================
+FILE: pipeline/rna_seq/quantification/__init__.py
+============================================================
+
+
+
+
+============================================================
+FILE: pipeline/rna_seq/trimming/fastp_runner.py
+============================================================
+
+import os
+import subprocess
+
+def run_fastp(r1, r2, outdir, sample_id, mode, adapter_r1=None, adapter_r2=None):
+
+    os.makedirs(outdir, exist_ok=True)
+
+    out_r1 = os.path.join(outdir, f"{sample_id}_trim_R1.fastq.gz")
+    out_r2 = None
+
+    html_report = os.path.join(outdir, f"{sample_id}_fastp.html")
+    json_report = os.path.join(outdir, f"{sample_id}_fastp.json")
+
+    cmd = [
+        "fastp",
+        "-w", "8",
+        "-i", r1,
+        "-o", out_r1,
+        "-h", html_report,
+        "-j", json_report
+    ]
+
+    # =========================
+    # PAIRED-END MODE
+    # =========================
+    if mode == "PAIRED_END" and r2:
+        out_r2 = os.path.join(outdir, f"{sample_id}_trim_R2.fastq.gz")
+        cmd.extend([
+            "-I", r2,
+            "-O", out_r2
+        ])
+
+    # adapters
+    if adapter_r1:
+        cmd.extend(["--adapter_sequence", adapter_r1])
+
+    if adapter_r2 and mode == "PAIRED_END":
+        cmd.extend(["--adapter_sequence_r2", adapter_r2])
+
+    print("\n========== FASTP ==========")
+    print(" ".join(cmd))
+    print("===========================\n")
+
+    subprocess.run(cmd, check=True)
+
+    # =========================
+    # FIXED RETURN STRUCTURE (IMPORTANT)
+    # =========================
+    return {
+        "r1": out_r1,
+        "r2": out_r2,
+        "html": html_report,
+        "json": json_report,
+        "mode": mode
+    }
+
+
+
+============================================================
+FILE: pipeline/rna_seq/trimming/__init__.py
+============================================================
+
+
+
+
+============================================================
+FILE: pipeline/rna_seq/visualization/heatmap.py
+============================================================
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+import os
+
+
+def generate_heatmap(
+    norm_counts_file,
+    output_file,
+    top_n=50
+):
+
+    print("\nLoading normalized counts...")
+
+    df = pd.read_csv(norm_counts_file)
+
+    print(df.columns.tolist())
+
+    if "gene_symbol" in df.columns:
+
+        df["gene_symbol"] = df["gene_symbol"].fillna(df["Geneid"])
+
+        df.index = df["gene_symbol"]
+
+    elif "Geneid" in df.columns:
+
+        df.index = df["Geneid"]
+
+    numeric_cols = df.select_dtypes(
+        include=[np.number]
+    ).columns
+
+    expr = df[numeric_cols]
+
+    expr["variance"] = expr.var(axis=1)
+
+    expr = expr.sort_values(
+        by="variance",
+        ascending=False
+    )
+
+    expr = expr.head(top_n)
+
+    expr = expr.drop(
+        columns=["variance"]
+    )
+
+    expr = expr.sub(
+        expr.mean(axis=1),
+        axis=0
+    )
+
+    expr = expr.div(
+        expr.std(axis=1) + 1e-8,
+        axis=0
+    )
+
+    plt.figure(figsize=(14, 14))
+
+    sns.heatmap(
+        expr,
+        cmap="vlag",
+        yticklabels=True,
+        xticklabels=True
+    )
+
+    plt.title(
+        "Top Variable Genes Heatmap",
+        fontsize=18
+    )
+
+    plt.xlabel("Samples")
+
+    plt.ylabel("Gene Symbols")
+
+    plt.tight_layout()
+
+    os.makedirs(
+        os.path.dirname(output_file),
+        exist_ok=True
+    )
+
+    plt.savefig(
+        output_file,
+        dpi=300,
+        bbox_inches="tight"
+    )
+
+    plt.close()
+
+    print(f"Heatmap saved: {output_file}")
+
+
+
+============================================================
+FILE: pipeline/rna_seq/visualization/__init__.py
+============================================================
+
+
+
+
+============================================================
+FILE: scripts/deseq2.R
+============================================================
+
+#!/usr/bin/env Rscript
+
+suppressPackageStartupMessages({
+  library(DESeq2)
+  library(ggplot2)
+  library(ggrepel)
+  library(pheatmap)
+})
+
+args <- commandArgs(trailingOnly = TRUE)
+
+counts_file   <- args[1]
+metadata_file <- args[2]
+output_file   <- args[3]
+norm_file     <- args[4]
+
+outdir <- dirname(output_file)
+dir.create(outdir, recursive = TRUE, showWarnings = FALSE)
+
+cat("\n========== DESEQ2 PIPELINE ==========\n")
+
+# =========================
+# LOAD COUNTS
+# =========================
+df <- read.table(counts_file, header = TRUE, sep = "\t",
+                 comment.char = "#", stringsAsFactors = FALSE,
+                 check.names = FALSE)
+
+count_matrix <- df[, 7:ncol(df)]
+rownames(count_matrix) <- df$Geneid
+
+count_matrix <- as.data.frame(count_matrix)
+count_matrix[] <- lapply(count_matrix, function(x) as.numeric(as.character(x)))
+count_matrix <- as.matrix(count_matrix)
+count_matrix[is.na(count_matrix)] <- 0
+storage.mode(count_matrix) <- "integer"
+
+# =========================
+# CLEAN SAMPLE NAMES
+# =========================
+clean_names <- function(x) {
+  x <- gsub(".*/samples/", "", x)
+  x <- gsub("/alignment/Aligned.sortedByCoord.out.bam", "", x)
+  trimws(x)
+}
+colnames(count_matrix) <- clean_names(colnames(count_matrix))
+
+# =========================
+# LOAD METADATA
+# =========================
+metadata <- read.csv(metadata_file, stringsAsFactors = FALSE)
+metadata$sample_id <- trimws(metadata$sample_id)
+
+if (!"condition" %in% colnames(metadata)) stop("missing condition column")
+
+metadata <- metadata[match(colnames(count_matrix), metadata$sample_id), ]
+
+if (any(is.na(metadata$sample_id))) stop("metadata mismatch")
+
+metadata$condition <- factor(metadata$condition)
+
+coldata <- data.frame(
+  row.names = metadata$sample_id,
+  condition = metadata$condition
+)
+
+# =========================
+# DESEQ2
+# =========================
+dds <- DESeqDataSetFromMatrix(
+  countData = count_matrix,
+  colData = coldata,
+  design = ~ condition
+)
+
+dds <- dds[rowSums(counts(dds)) > 5, ]
+
+dds <- DESeq(dds)
+
+res <- results(dds)
+norm_counts <- counts(dds, normalized = TRUE)
+
+# =========================
+# LOAD ANNOTATION (GENE SYMBOL)
+# =========================
+annotation_file <- "/home/ilab/gexmeng_rna/references/gencode.v45.annotation.gtf"
+
+gtf <- rtracklayer::import(annotation_file)
+genes <- gtf[gtf$type == "gene"]
+
+annotation <- data.frame(
+  Geneid = genes$gene_id,
+  gene_symbol = genes$gene_name,
+  gene_type = genes$gene_type,
+  stringsAsFactors = FALSE
+)
+
+annotation$Geneid <- sub("\\..*", "", annotation$Geneid)
+annotation <- unique(annotation)
+
+# =========================
+# CLEAN IDS
+# =========================
+res_df <- as.data.frame(res)
+res_df$Geneid <- sub("\\..*", "", rownames(res_df))
+
+norm_df <- as.data.frame(norm_counts)
+norm_df$Geneid <- sub("\\..*", "", rownames(norm_df))
+
+# =========================
+# MERGE ANNOTATION
+# =========================
+res_annot <- merge(res_df, annotation, by = "Geneid", all.x = TRUE)
+norm_annot <- merge(norm_df, annotation, by = "Geneid", all.x = TRUE)
+
+# replace NA symbols
+res_annot$gene_symbol[is.na(res_annot$gene_symbol)] <- res_annot$Geneid[is.na(res_annot$gene_symbol)]
+
+# =========================
+# SAVE OUTPUTS
+# =========================
+write.csv(res_annot, output_file, row.names = FALSE)
+write.csv(norm_annot, norm_file, row.names = FALSE)
+
+# =========================
+# PCA
+# =========================
+vsd <- tryCatch(
+  varianceStabilizingTransformation(dds, blind = FALSE),
+  error = function(e) rlog(dds, blind = FALSE)
+)
+
+pca <- plotPCA(vsd, intgroup = "condition", returnData = TRUE)
+
+pca_plot <- ggplot(pca, aes(PC1, PC2, color = condition)) +
+  geom_point(size = 4) +
+  theme_minimal()
+
+ggsave(file.path(outdir, "pca.png"), pca_plot)
+
+# =========================
+# VOLCANO (WITH SYMBOLS)
+# =========================
+res_annot$padj[is.na(res_annot$padj)] <- 1
+
+res_annot$significant <- ifelse(
+  res_annot$padj < 0.05 & abs(res_annot$log2FoldChange) > 1,
+  "YES", "NO"
+)
+
+top <- head(res_annot[order(res_annot$padj), ], 10)
+
+volcano <- ggplot(res_annot, aes(log2FoldChange, -log10(padj))) +
+  geom_point(aes(color = significant), alpha = 0.7) +
+  geom_text_repel(data = top, aes(label = gene_symbol), size = 3) +
+  theme_minimal()
+
+ggsave(file.path(outdir, "volcano.png"), volcano)
+
+# =========================
+# HEATMAP (GENE SYMBOL BASED)
+# =========================
+top_var <- head(order(rowVars(norm_counts), decreasing = TRUE), 50)
+mat <- norm_counts[top_var, ]
+
+gene_ids <- sub("\\..*", "", rownames(mat))
+
+labels <- annotation$gene_symbol[match(gene_ids, annotation$Geneid)]
+labels[is.na(labels)] <- gene_ids
+
+rownames(mat) <- labels
+
+pheatmap::pheatmap(
+  mat,
+  scale = "row",
+  filename = file.path(outdir, "heatmap.png")
+)
+
+cat("\n========== COMPLETE ==========\n")
+
+
+
+============================================================
+FILE: templates/alignment_done.html
+============================================================
+
+<html>
+
+<body>
+
+<h1>STAR Alignment Completed</h1>
+
+<form
+    action="/run_counts"
+    method="post"
+>
+
+<input
+    type="hidden"
+    name="project_id"
+    value="{{ project_id }}"
+>
+
+<button type="submit">
+
+Run featureCounts + DESeq2
+
+</button>
+
+</form>
+
+</body>
+
+</html>
+
+
+
+============================================================
+FILE: templates/counts_done.html
+============================================================
+
+<html>
+
+<head>
+
+<title>GexMeng RNA-seq Report</title>
+
+</head>
+
+<body>
+
+<h1>GexMeng RNA-seq Analysis Completed</h1>
+
+<hr>
+
+<h2>Annotated DESeq2 Results</h2>
+
+<a href="{{ count_file }}" download>
+Download Annotated DESeq2 Results
+</a>
+
+<hr>
+
+<h2>Normalized Counts</h2>
+
+<a href="{{ normalized_file }}" download>
+Download Normalized Counts
+</a>
+
+<hr>
+
+<h2>Heatmap</h2>
+
+<img
+    src="{{ heatmap }}"
+    width="700"
+>
+
+<br><br>
+
+<a href="{{ heatmap }}" download>
+Download Heatmap
+</a>
+
+<hr>
+
+<h2>Volcano Plot</h2>
+
+<img
+    src="{{ volcano }}"
+    width="700"
+>
+
+<br><br>
+
+<a href="{{ volcano }}" download>
+Download Volcano Plot
+</a>
+
+<hr>
+
+<h2>PCA Plot</h2>
+
+<img
+    src="{{ pca }}"
+    width="700"
+>
+
+<br><br>
+
+<a href="{{ pca }}" download>
+Download PCA Plot
+</a>
+
+<hr>
+
+<h2>GexMeng Biological Interpretation</h2>
+
+<pre>
+
+{{ interpretation }}
+
+</pre>
+
+</body>
+
+</html>
+
+
+
+============================================================
+FILE: templates/index.html
+============================================================
+
+<!DOCTYPE html>
+<html>
+<head>
+    <title>RNA-Seq Pipeline</title>
+</head>
+<body>
+
+<h2>RNA-Seq Pipeline</h2>
+
+<form action="/upload" method="post" enctype="multipart/form-data">
+
+    Project ID:
+    <input type="text" name="project_id" required><br><br>
+
+    Sequencing Mode:
+    <select name="sequencing_mode" id="seq_mode" onchange="toggleR2()">
+        <option value="SINGLE_END">Single End</option>
+        <option value="PAIRED_END">Paired End</option>
+    </select>
+
+    <hr>
+
+    <div id="samples"></div>
+
+    <button type="button" onclick="addSample()">Add Sample</button>
+    <br><br>
+
+    <button type="submit">Run Pipeline</button>
+
+</form>
+
+<script>
+
+let count = 0;
+
+function addSample() {
+
+    count++;
+
+    let html = `
+    <div class="sample-block">
+        <h3>Sample ${count}</h3>
+
+        ID:
+        <input name="sample_id_${count}" required><br>
+
+        FASTQ R1:
+        <input type="file" name="fastq_r1_${count}" required><br>
+
+        <div class="r2">
+            FASTQ R2:
+            <input type="file" name="fastq_r2_${count}"><br>
+        </div>
+
+        Condition:
+        <select name="condition_${count}">
+            <option value="control">Control</option>
+            <option value="treatment">Treatment</option>
+        </select><br>
+
+        <button type="button" onclick="this.parentElement.remove();">Remove</button>
+
+        <hr>
+    </div>
+    `;
+
+    document.getElementById("samples").insertAdjacentHTML("beforeend", html);
+
+    toggleR2();
+}
+
+function toggleR2() {
+
+    let mode = document.getElementById("seq_mode").value;
+    let r2_blocks = document.querySelectorAll(".r2");
+
+    r2_blocks.forEach(div => {
+        div.style.display = (mode === "PAIRED_END") ? "block" : "none";
+    });
+}
+
+addSample();
+
+</script>
+
+</body>
+</html>
+
+
+
+============================================================
+FILE: templates/qc_report.html
+============================================================
+
+<html>
+
+<head>
+
+    <title>GexMeng RNA-seq QC Report</title>
+
+    <style>
+
+        body {
+            font-family: Arial;
+            margin: 40px;
+            background-color: #f5f5f5;
+        }
+
+        .box {
+            background: white;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0px 0px 10px #cccccc;
+            margin-bottom: 40px;
+        }
+
+        h1 {
+            color: #1e3c72;
+        }
+
+        .sample-box {
+
+            border: 1px solid #cccccc;
+
+            border-radius: 10px;
+
+            padding: 20px;
+
+            margin-top: 30px;
+
+            background-color: #fafafa;
+        }
+
+        .button {
+            padding: 15px 25px;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 18px;
+            margin-top: 20px;
+            margin-right: 20px;
+        }
+
+        .trim {
+            background-color: orange;
+            color: white;
+        }
+
+        .align {
+            background-color: green;
+            color: white;
+        }
+
+        input[type=text] {
+
+            width: 600px;
+
+            padding: 12px;
+
+            font-size: 16px;
+
+            margin-top: 10px;
+        }
+
+        .section {
+
+            margin-top: 30px;
+        }
+
+        hr {
+
+            margin-top: 30px;
+            margin-bottom: 30px;
+        }
+
+    </style>
+
+</head>
+
+<body>
+
+<div class="box">
+
+<h1>GexMeng RNA-seq QC Report</h1>
+
+<hr>
+
+<h2>Project ID</h2>
+
+<p>{{ project_id }}</p>
+
+{% for sample in samples %}
+
+<div class="sample-box">
+
+    <h2>Sample ID</h2>
+
+    <p>{{ sample.sample_id }}</p>
+
+    <h2>FASTQ File</h2>
+
+    <p>{{ sample.fastq_file }}</p>
+
+    <hr>
+
+    <h2>GexMeng Interpretation</h2>
+
+    <p>
+    <b>GexMeng Status:</b>
+    {{ sample.gexmeng_status }}
+    </p>
+
+    <p>
+    <b>GexMeng Analysis:</b>
+    {{ sample.gexmeng_message }}
+    </p>
+
+    <p>
+    <b>GexMeng Recommendation:</b>
+    {{ sample.gexmeng_recommendation }}
+    </p>
+
+</div>
+
+{% endfor %}
+
+<hr>
+
+<div class="section">
+
+<h2>Adapter Sequence Input</h2>
+
+<p>
+
+Single-End:
+one adapter sequence
+
+</p>
+
+<p>
+
+Paired-End:
+forward + reverse adapters
+
+</p>
+
+</div>
+
+<!-- ========================= -->
+<!-- RUN TRIMMING -->
+<!-- ========================= -->
+
+<form
+    action="/run_trimming"
+    method="post"
+>
+
+    <input
+        type="hidden"
+        name="project_id"
+        value="{{ project_id }}"
+    >
+
+    <h3>Forward Adapter (R1)</h3>
+
+    <input
+        type="text"
+        name="adapter_r1"
+        placeholder="Example: AGATCGGAAGAGC"
+    >
+
+    <br><br>
+
+    <h3>Reverse Adapter (R2 Optional)</h3>
+
+    <input
+        type="text"
+        name="adapter_r2"
+        placeholder="Example: AGATCGGAAGAGC"
+    >
+
+    <br><br>
+
+    <button
+        type="submit"
+        class="button trim"
+    >
+
+        Run Trimming
+
+    </button>
+
+</form>
+
+<hr>
+
+<!-- ========================= -->
+<!-- SKIP TRIMMING -->
+<!-- ========================= -->
+
+<form
+    action="/run_alignment"
+    method="post"
+>
+
+    <input
+        type="hidden"
+        name="project_id"
+        value="{{ project_id }}"
+    >
+
+    <button
+        type="submit"
+        class="button align"
+    >
+
+        Skip Trimming → Run Alignment
+
+    </button>
+
+</form>
+
+</div>
+
+</body>
+
+</html>
+
+
+
+============================================================
+FILE: templates/trimming_done.html
+============================================================
+
+<html>
+
+<body>
+
+<h1>Trimming Completed</h1>
+
+<p>fastp trimming completed successfully.</p>
+
+<p>{{ trimmed_file }}</p>
+
+<hr>
+
+<form action="/run_alignment" method="post">
+
+    <input
+        type="hidden"
+        name="project_id"
+        value="{{ project_id }}"
+    >
+
+    <input
+        type="hidden"
+        name="sample_id"
+        value="{{ sample_id }}"
+    >
+
+    <button type="submit">
+
+        Run Alignment
+
+    </button>
+
+</form>
+
+</body>
+
+</html>
+
+

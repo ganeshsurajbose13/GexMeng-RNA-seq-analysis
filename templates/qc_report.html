@@ -1,0 +1,233 @@
+<html>
+
+<head>
+
+    <title>GexMeng RNA-seq QC Report</title>
+
+    <style>
+
+        body {
+            font-family: Arial;
+            margin: 40px;
+            background-color: #f5f5f5;
+        }
+
+        .box {
+            background: white;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0px 0px 10px #cccccc;
+            margin-bottom: 40px;
+        }
+
+        h1 {
+            color: #1e3c72;
+        }
+
+        .sample-box {
+
+            border: 1px solid #cccccc;
+
+            border-radius: 10px;
+
+            padding: 20px;
+
+            margin-top: 30px;
+
+            background-color: #fafafa;
+        }
+
+        .button {
+            padding: 15px 25px;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 18px;
+            margin-top: 20px;
+            margin-right: 20px;
+        }
+
+        .trim {
+            background-color: orange;
+            color: white;
+        }
+
+        .align {
+            background-color: green;
+            color: white;
+        }
+
+        input[type=text] {
+
+            width: 600px;
+
+            padding: 12px;
+
+            font-size: 16px;
+
+            margin-top: 10px;
+        }
+
+        .section {
+
+            margin-top: 30px;
+        }
+
+        hr {
+
+            margin-top: 30px;
+            margin-bottom: 30px;
+        }
+
+    </style>
+
+</head>
+
+<body>
+
+<div class="box">
+
+<h1>GexMeng RNA-seq QC Report</h1>
+
+<hr>
+
+<h2>Project ID</h2>
+
+<p>{{ project_id }}</p>
+
+{% for sample in samples %}
+
+<div class="sample-box">
+
+    <h2>Sample ID</h2>
+
+    <p>{{ sample.sample_id }}</p>
+
+    <h2>FASTQ File</h2>
+
+    <p>{{ sample.fastq_file }}</p>
+
+    <hr>
+
+    <h2>GexMeng Interpretation</h2>
+
+    <p>
+    <b>GexMeng Status:</b>
+    {{ sample.gexmeng_status }}
+    </p>
+
+    <p>
+    <b>GexMeng Analysis:</b>
+    {{ sample.gexmeng_message }}
+    </p>
+
+    <p>
+    <b>GexMeng Recommendation:</b>
+    {{ sample.gexmeng_recommendation }}
+    </p>
+
+</div>
+
+{% endfor %}
+
+<hr>
+
+<div class="section">
+
+<h2>Adapter Sequence Input</h2>
+
+<p>
+
+Single-End:
+one adapter sequence
+
+</p>
+
+<p>
+
+Paired-End:
+forward + reverse adapters
+
+</p>
+
+</div>
+
+<!-- ========================= -->
+<!-- RUN TRIMMING -->
+<!-- ========================= -->
+
+<form
+    action="/run_trimming"
+    method="post"
+>
+
+    <input
+        type="hidden"
+        name="project_id"
+        value="{{ project_id }}"
+    >
+
+    <h3>Forward Adapter (R1)</h3>
+
+    <input
+        type="text"
+        name="adapter_r1"
+        placeholder="Example: AGATCGGAAGAGC"
+    >
+
+    <br><br>
+
+    <h3>Reverse Adapter (R2 Optional)</h3>
+
+    <input
+        type="text"
+        name="adapter_r2"
+        placeholder="Example: AGATCGGAAGAGC"
+    >
+
+    <br><br>
+
+    <button
+        type="submit"
+        class="button trim"
+    >
+
+        Run Trimming
+
+    </button>
+
+</form>
+
+<hr>
+
+<!-- ========================= -->
+<!-- SKIP TRIMMING -->
+<!-- ========================= -->
+
+<form
+    action="/run_alignment"
+    method="post"
+>
+
+    <input
+        type="hidden"
+        name="project_id"
+        value="{{ project_id }}"
+    >
+
+    <button
+        type="submit"
+        class="button align"
+    >
+
+        Skip Trimming → Run Alignment
+
+    </button>
+
+</form>
+
+</div>
+
+</body>
+
+</html>

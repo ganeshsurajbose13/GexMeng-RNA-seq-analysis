@@ -1,0 +1,86 @@
+<html>
+
+<head>
+
+<title>GexMeng RNA-seq Report</title>
+
+</head>
+
+<body>
+
+<h1>GexMeng RNA-seq Analysis Completed</h1>
+
+<hr>
+
+<h2>Annotated DESeq2 Results</h2>
+
+<a href="{{ count_file }}" download>
+Download Annotated DESeq2 Results
+</a>
+
+<hr>
+
+<h2>Normalized Counts</h2>
+
+<a href="{{ normalized_file }}" download>
+Download Normalized Counts
+</a>
+
+<hr>
+
+<h2>Heatmap</h2>
+
+<img
+    src="{{ heatmap }}"
+    width="700"
+>
+
+<br><br>
+
+<a href="{{ heatmap }}" download>
+Download Heatmap
+</a>
+
+<hr>
+
+<h2>Volcano Plot</h2>
+
+<img
+    src="{{ volcano }}"
+    width="700"
+>
+
+<br><br>
+
+<a href="{{ volcano }}" download>
+Download Volcano Plot
+</a>
+
+<hr>
+
+<h2>PCA Plot</h2>
+
+<img
+    src="{{ pca }}"
+    width="700"
+>
+
+<br><br>
+
+<a href="{{ pca }}" download>
+Download PCA Plot
+</a>
+
+<hr>
+
+<h2>GexMeng Biological Interpretation</h2>
+
+<pre>
+
+{{ interpretation }}
+
+</pre>
+
+</body>
+
+</html>

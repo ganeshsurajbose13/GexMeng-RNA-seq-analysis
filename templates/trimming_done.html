@@ -1,0 +1,37 @@
+<html>
+
+<body>
+
+<h1>Trimming Completed</h1>
+
+<p>fastp trimming completed successfully.</p>
+
+<p>{{ trimmed_file }}</p>
+
+<hr>
+
+<form action="/run_alignment" method="post">
+
+    <input
+        type="hidden"
+        name="project_id"
+        value="{{ project_id }}"
+    >
+
+    <input
+        type="hidden"
+        name="sample_id"
+        value="{{ sample_id }}"
+    >
+
+    <button type="submit">
+
+        Run Alignment
+
+    </button>
+
+</form>
+
+</body>
+
+</html>

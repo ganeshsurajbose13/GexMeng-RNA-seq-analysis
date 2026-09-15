@@ -2,26 +2,14 @@ import subprocess
 import os
 import shutil
 
-
-BASE_DIR = os.path.abspath(
-    os.path.join(
-        os.path.dirname(__file__),
-        "../../../"
-    )
-)
-
-STAR_INDEX = os.path.join(
-    BASE_DIR,
-    "references",
-    "star_index"
-)
+from core.config import STAR, STAR_INDEX_DIR
 
 
 def run_star(sample_dir, r1, r2, output_dir, paired=True):
 
-    if not os.path.exists(STAR_INDEX):
+    if not STAR_INDEX_DIR.exists():
         raise FileNotFoundError(
-            f"STAR index not found: {STAR_INDEX}"
+            f"STAR index not found: {STAR_INDEX_DIR}"
         )
 
     if not os.path.exists(r1):
@@ -43,9 +31,9 @@ def run_star(sample_dir, r1, r2, output_dir, paired=True):
     )
 
     cmd = [
-        "STAR",
+        STAR,
         "--runThreadN", "4",
-        "--genomeDir", STAR_INDEX,
+        "--genomeDir", str(STAR_INDEX_DIR),
         "--outFileNamePrefix", f"{output_dir}/",
         "--outSAMtype", "BAM", "SortedByCoordinate",
         "--limitBAMsortRAM", "6000000000",
@@ -75,7 +63,7 @@ def run_star(sample_dir, r1, r2, output_dir, paired=True):
         ])
 
     print("\n========== STAR ==========")
-    print(" ".join(cmd))
+    print(" ".join(map(str, cmd)))
     print("==========================\n")
 
     subprocess.run(

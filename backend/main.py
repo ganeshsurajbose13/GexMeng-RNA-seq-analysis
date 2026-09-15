@@ -592,6 +592,83 @@ async def run_counts(
         "metadata.csv"
     )
 
+    # ---------------------------------------------------------
+    # DESEQ2 METADATA VALIDATION
+    # ---------------------------------------------------------
+
+    print("\nChecking DESeq2 metadata...")
+
+    if not os.path.exists(metadata_file):
+
+        return HTMLResponse(
+            content=(
+                "Error: metadata.csv was not found "
+                "for this project."
+            ),
+            status_code=400
+        )
+
+    try:
+
+        metadata = pd.read_csv(
+            metadata_file
+        )
+
+    except Exception as e:
+
+        return HTMLResponse(
+            content=(
+                "Error: could not read metadata.csv. "
+                f"{e}"
+            ),
+            status_code=400
+        )
+
+    if "condition" not in metadata.columns:
+
+        return HTMLResponse(
+            content=(
+                "Error: metadata.csv is missing "
+                "the 'condition' column."
+            ),
+            status_code=400
+        )
+
+    conditions = (
+        metadata["condition"]
+        .dropna()
+        .astype(str)
+        .str.strip()
+    )
+
+    conditions = conditions[
+        conditions != ""
+    ]
+
+    if conditions.nunique() < 2:
+
+        return HTMLResponse(
+            content=(
+                "DESeq2 requires at least two "
+                "experimental conditions. "
+                "Please check the sample metadata."
+            ),
+            status_code=400
+        )
+
+    print(
+        "\nConditions detected:",
+        ", ".join(
+            sorted(
+                conditions.unique()
+            )
+        )
+    )
+
+    # ---------------------------------------------------------
+    # RUN DESEQ2
+    # ---------------------------------------------------------
+
     print("\nRunning DESeq2...")
 
     deseq_out, norm_out = run_deseq2(
@@ -599,6 +676,10 @@ async def run_counts(
         metadata_file,
         differential_dir
     )
+
+    # ---------------------------------------------------------
+    # GENERATE HEATMAP
+    # ---------------------------------------------------------
 
     heatmap_file = os.path.join(
         differential_dir,
@@ -612,11 +693,19 @@ async def run_counts(
         heatmap_file
     )
 
+    # ---------------------------------------------------------
+    # GEXMENG INTERPRETATION
+    # ---------------------------------------------------------
+
     print("\nGenerating GEXMENG interpretation...")
 
     interpretation = gexmeng_deseq(
         deseq_out
     )
+
+    # ---------------------------------------------------------
+    # WEB PATHS
+    # ---------------------------------------------------------
 
     heatmap_web_path = (
         f"/storage/projects/"

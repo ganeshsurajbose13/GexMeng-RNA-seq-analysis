@@ -1,7 +1,7 @@
 import subprocess
 import os
 
-GTF = "/home/ilab/gexmeng_rna/references/gencode.v45.annotation.gtf"
+from core.config import GTF_FILE, FEATURECOUNTS
 
 
 def run_featurecounts(
@@ -11,11 +11,13 @@ def run_featurecounts(
     sequencing_mode="AUTO"
 ):
 
-    if not os.path.exists(GTF):
+    # Check GTF file
+    if not GTF_FILE.exists():
         raise FileNotFoundError(
-            f"GTF not found: {GTF}"
+            f"GTF not found: {GTF_FILE}"
         )
 
+    # Check BAM files
     for bam in bam_files:
 
         if not os.path.exists(bam):
@@ -24,16 +26,17 @@ def run_featurecounts(
                 f"BAM not found: {bam}"
             )
 
+    # Build featureCounts command
     cmd = [
-        "featureCounts",
+        FEATURECOUNTS,
         "-T", "4",
-        "-a", GTF,
+        "-a", str(GTF_FILE),
         "-o", output_file,
         "-g", "gene_id",
         "-t", "exon"
     ]
 
-    # paired-end mode
+    # Paired-end mode
     if sequencing_mode == "PAIRED_END":
 
         cmd.extend([
@@ -41,10 +44,11 @@ def run_featurecounts(
             "--countReadPairs"
         ])
 
+    # Add BAM files
     cmd.extend(bam_files)
 
     print("\nRunning featureCounts...")
-    print(" ".join(cmd))
+    print(" ".join(map(str, cmd)))
 
     subprocess.run(
         cmd,

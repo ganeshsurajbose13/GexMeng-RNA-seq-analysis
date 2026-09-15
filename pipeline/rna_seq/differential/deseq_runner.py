@@ -1,6 +1,8 @@
 import os
 import subprocess
 
+from core.config import GTF_FILE, RSCRIPT
+
 
 BASE_DIR = os.path.abspath(
     os.path.join(
@@ -11,7 +13,6 @@ BASE_DIR = os.path.abspath(
 
 
 def run_deseq2(
-
     count_matrix,
     metadata_file,
     output_dir
@@ -38,9 +39,30 @@ def run_deseq2(
         "deseq2.R"
     )
 
+    # Check required files
+    if not GTF_FILE.exists():
+        raise FileNotFoundError(
+            f"GTF not found: {GTF_FILE}"
+        )
+
+    if not os.path.exists(count_matrix):
+        raise FileNotFoundError(
+            f"Count matrix not found: {count_matrix}"
+        )
+
+    if not os.path.exists(metadata_file):
+        raise FileNotFoundError(
+            f"Metadata file not found: {metadata_file}"
+        )
+
+    if not os.path.exists(script_path):
+        raise FileNotFoundError(
+            f"DESeq2 R script not found: {script_path}"
+        )
+
     cmd = [
 
-        "Rscript",
+        RSCRIPT,
 
         script_path,
 
@@ -50,11 +72,13 @@ def run_deseq2(
 
         deseq_out,
 
-        norm_out
+        norm_out,
+
+        str(GTF_FILE)
     ]
 
     print("\n========== DESEQ2 ==========")
-    print(" ".join(cmd))
+    print(" ".join(map(str, cmd)))
     print("============================\n")
 
     result = subprocess.run(
